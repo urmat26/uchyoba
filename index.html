@@ -25,14 +25,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .item{display:flex;gap:12px;align-items:flex-start}
 .item .t{flex:1;min-width:0}
 .chip{flex:none;min-width:44px;height:38px;padding:0 8px;border-radius:10px;display:grid;place-items:center;font-weight:800;font-size:15px;background:var(--bg)}
-.v5,.v4{color:var(--ok)}.v3{color:var(--acc)}.v2{color:var(--bad)}
+.g-a{color:#199c5a}.g-am{color:#2f9f6b}.g-bp{color:#3f9c8f}.g-b{color:#2f7fd1}.g-bm{color:#5a86c9}.g-cp{color:#c98a1b}.g-c{color:#cf6a1d}.g-cm{color:#c8511d}.g-low{color:var(--bad)}.g-none{color:var(--mut)}
 .mut{color:var(--mut);font-size:14px}
 .todo{color:var(--bad);font-size:14px}
 .dsep{display:flex;align-items:baseline;gap:8px;margin:18px 0 2px;color:var(--mut);font-size:13px;font-weight:600}
 .dsep:after{content:'';flex:1;align-self:center;height:1px;background:var(--line)}
 .bar{height:8px;border-radius:4px;background:var(--line);margin:6px 0}
 .bar i{display:block;height:100%;border-radius:4px;background:var(--bad)}
-.bar i.v5,.bar i.v4{background:var(--ok)}.bar i.v3{background:var(--acc)}
+.bar i.g-a{background:#199c5a}.bar i.g-am{background:#2f9f6b}.bar i.g-bp{background:#3f9c8f}.bar i.g-b{background:#2f7fd1}.bar i.g-bm{background:#5a86c9}.bar i.g-cp{background:#c98a1b}.bar i.g-c{background:#cf6a1d}.bar i.g-cm{background:#c8511d}.bar i.g-low{background:var(--bad)}.bar i.g-none{background:var(--mut)}
 .out{white-space:pre-wrap;background:var(--bg);border-radius:8px;padding:10px;margin-top:8px;font-size:15px}
 .done{opacity:.55}
 h2{font-size:18px;margin:18px 0 4px}
@@ -56,7 +56,10 @@ const DEFMODS=[{n:1,from:'2026-09-21',to:'2026-10-04',max:15},{n:2,from:'2026-10
 S.mods=S.mods||JSON.parse(JSON.stringify(DEFMODS));
 let tab='grades',edit=null,ai={};
 const fmt=n=>{n=Number(n);if(!Number.isFinite(n))return String(n);if(Number.isInteger(n))return String(n);const d=Math.abs(n)<10?2:1;return String(Math.round(n*10**d)/10**d)};
-const gcls=g=>{if(!g.max)return 'v3';const r=g.v/g.max;return r>=.9?'v5':r>=.75?'v4':r>=.6?'v3':'v2'};
+// Цвет по школьной букве: A зелёный -> F красный. Один и тот же цвет и у оценки, и у полоски, и у GPA.
+const GLEVEL=[[93,'g-a'],[90,'g-am'],[87,'g-bp'],[83,'g-b'],[80,'g-bm'],[77,'g-cp'],[73,'g-c'],[70,'g-cm'],[0,'g-low']];
+const lvl=p=>(GLEVEL.find(x=>p>=x[0])||GLEVEL[GLEVEL.length-1])[1];
+const gcls=g=>g&&g.max?lvl(g.v/g.max*100):'g-none';
 const modFor=d=>{if(!d)return 0;const m=S.mods.find(m=>d>=m.from&&d<=m.to);return m?m.n:0};
 const modOf=g=>g.mod||modFor(g.date);
 const LET=[[93,'A',4],[90,'A-',3.67],[87,'B+',3.33],[83,'B',3],[80,'B-',2.67],[77,'C+',2.33],[73,'C',2],[70,'C-',1.67],[67,'D+',1.33],[63,'D',1],[60,'D-',.67],[55,'E+',.5],[50,'E',.33],[45,'E-',.17],[0,'F',0]];
@@ -124,24 +127,30 @@ function ptsView(){
       const l=gs.filter(g=>modOf(g)===m.n).sort(byDate),e=l.reduce((a,g)=>a+g.v,0),x=l.reduce((a,g)=>a+g.max,0);
       return{m,l,e,x,left:Math.max(0,m.max-x)};
     });
-    return{s,ms,E:ms.reduce((a,r)=>a+r.e,0),X:ms.reduce((a,r)=>a+r.x,0),L:ms.reduce((a,r)=>a+r.left,0),other:gs.filter(g=>!modOf(g)).length};
+    const loose=gs.filter(g=>!modOf(g));
+    const le=loose.reduce((a,g)=>a+g.v,0),lx=loose.reduce((a,g)=>a+g.max,0);
+    return{s,ms,loose,le,lx,E:ms.reduce((a,r)=>a+r.e,0)+le,X:ms.reduce((a,r)=>a+r.x,0)+lx,L:ms.reduce((a,r)=>a+r.left,0)};
   }).filter(Boolean);
   if(!rows.length)return '<p class="mut">Баллов пока нет. Загрузи оценки из Edupage на вкладке «Оценки» или добавь вручную: баллы и «из скольки».</p>';
-  const total=S.mods.reduce((a,m)=>a+m.max,0);
-  const OE=rows.reduce((a,r)=>a+r.E,0),OX=rows.reduce((a,r)=>a+r.X,0),OL=rows.reduce((a,r)=>a+r.L,0);
+  const total=S.mods.reduce((a,m)=>a+m.max,0);          // максимум одного предмета за семестр
+  const allMax=total*rows.length;                       // и по всем предметам сразу
+  const OE=rows.reduce((a,r)=>a+r.E,0),OX=rows.reduce((a,r)=>a+r.X,0);
   const op=OX?OE/OX*100:0,ol=letter(op);
+  const best=rows.reduce((a,r)=>a+Math.min(r.E+r.L,total),0),left=Math.max(0,best-OE);
+  const noMax=S.grades.filter(g=>!g.max).length;
   return `<div class="box"><b>Средний GPA по всем предметам</b>
-  <div class="row" style="align-items:baseline;gap:10px;margin:4px 0"><span style="font-size:34px;font-weight:800">${ol[2].toFixed(2)}</span><span class="mut">буква ${ol[1]} · считаю как в школе: все набранные баллы ÷ все внесённые максимумы</span></div>
-  <div class="bar"><i class="${gcls({v:OE,max:OX})}" style="width:${Math.round(op)}%"></i></div>
-  <div style="margin:4px 0">Набрано <b>${fmt(OE)}</b> из ${fmt(OX)} внесённых (${Math.round(op)}%). Ещё можно получить <b>${fmt(OL)}</b>, тогда будет <b>${fmt(Math.min(OE+OL,total))}</b> из ${total} за семестр.</div></div>`+
-  `<p class="mut">«Ещё можно» — сколько осталось до максимума модуля после уже внесённых работ.</p>`+rows.map(r=>{
-    const pct=r.X?r.E/r.X*100:0,l=letter(pct);
+  <div class="row" style="align-items:baseline;gap:10px;margin:4px 0"><span class="${lvl(op)}" style="font-size:34px;font-weight:800">${ol[2].toFixed(2)}</span><span class="mut">буква ${ol[1]} · все набранные баллы ÷ все внесённые максимумы</span></div>
+  <div class="bar"><i class="${lvl(op)}" style="width:${Math.round(op)}%"></i></div>
+  <div style="margin:4px 0">Набрано <b>${fmt(OE)}</b> из ${fmt(OX)} внесённых (${Math.round(op)}%). Ещё можно получить <b>${fmt(left)}</b>, тогда будет <b>${fmt(best)}</b> из ${allMax} за семестр.</div></div>`+
+  `<p class="mut">«Ещё можно» — сколько осталось до максимума модуля после уже внесённых работ. Максимум считается отдельно по каждому предмету (${total}), потом складывается (${allMax}).</p>`+
+  (noMax?`<p class="todo">Оценок без «из скольки»: ${noMax}. Они не участвуют в балах и GPA — допиши максимум на вкладке «Оценки».</p>`:'')+rows.map(r=>{
+    const pct=r.X?r.E/r.X*100:0,l=letter(pct),rBest=Math.min(r.E+r.L,total),rLeft=Math.max(0,rBest-r.E);
     return `<div class="box"><b>${esc(r.s.name)}</b>
-    <div class="row" style="align-items:baseline;gap:10px;margin:4px 0"><span style="font-size:22px;font-weight:800">${l[2].toFixed(2)}</span><span class="mut">GPA · буква ${l[1]}</span></div>
-    <div class="bar"><i class="${gcls({v:r.E,max:r.X})}" style="width:${Math.round(pct)}%"></i></div>
-    <div style="margin:4px 0">Набрано <b>${fmt(r.E)}</b> из ${fmt(r.X)} внесённых (${Math.round(pct)}%). Ещё можно получить: <b>${fmt(Math.min(r.E+r.L,total))}</b> из ${total}</div>
+    <div class="row" style="align-items:baseline;gap:10px;margin:4px 0"><span class="${lvl(pct)}" style="font-size:22px;font-weight:800">${l[2].toFixed(2)}</span><span class="mut">GPA · буква ${l[1]}</span></div>
+    <div class="bar"><i class="${lvl(pct)}" style="width:${Math.round(pct)}%"></i></div>
+    <div style="margin:4px 0">Набрано <b>${fmt(r.E)}</b> из ${fmt(r.X)} внесённых (${Math.round(pct)}%). Ещё можно: <b>${fmt(rLeft)}</b>, всего <b>${fmt(rBest)}</b> из ${total}</div>
     ${r.ms.map(m=>`<details style="margin-top:6px"><summary><b>Модуль ${m.m.n}</b>: ${fmt(m.e)} из ${fmt(m.x)} <span class="mut">· ещё можно ${fmt(m.left)} из ${m.m.max}</span></summary>${m.l.map(g=>`<div class="mut" style="padding:2px 0 0 12px">${esc(g.note||'без названия')}: <b class="${gcls(g)}">${fmt(g.v)} из ${fmt(g.max)}</b> · ${fd(g.date)}</div>`).join('')||'<div class="mut" style="padding-left:12px">нет оценок</div>'}</details>`).join('')}
-    ${r.other?`<div class="todo" style="margin-top:6px">Без модуля: ${r.other}. Укажи дату или модуль в оценке.</div>`:''}</div>`;
+    ${r.loose.length?`<details style="margin-top:6px"><summary><b>Без модуля</b>: ${fmt(r.le)} из ${fmt(r.lx)} <span class="mut">· ${r.loose.length} ${plu(r.loose.length,'оценка','оценки','оценок')} — тоже участвуют в GPA</span></summary>${r.loose.map(g=>`<div class="mut" style="padding:2px 0 0 12px">${esc(g.note||'без названия')}: <b class="${gcls(g)}">${fmt(g.v)} из ${fmt(g.max)}</b> · ${fd(g.date)}</div>`).join('')}</details>`:''}</div>`;
   }).join('');
 }
 function weakView(){
