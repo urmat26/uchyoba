@@ -60,7 +60,16 @@ const fmt=n=>{n=Number(n);if(!Number.isFinite(n))return String(n);if(Number.isIn
 const GLEVEL=[[93,'g-a'],[90,'g-am'],[87,'g-bp'],[83,'g-b'],[80,'g-bm'],[77,'g-cp'],[73,'g-c'],[70,'g-cm'],[0,'g-low']];
 const lvl=p=>(GLEVEL.find(x=>p>=x[0])||GLEVEL[GLEVEL.length-1])[1];
 const gcls=g=>g&&g.max?lvl(g.v/g.max*100):'g-none';
-const modFor=d=>{if(!d)return 0;const m=S.mods.find(m=>d>=m.from&&d<=m.to);return m?m.n:0};
+const modFor=d=>{
+  if(!d)return 0;
+  const m=S.mods.find(m=>d>=m.from&&d<=m.to);
+  if(m)return m.n;
+  // Оценки в первые дни сентября и в конце декабря тоже относятся к соседнему модулю
+  const f=S.mods[0],l=S.mods[S.mods.length-1];
+  if(f&&d<f.from&&d.slice(0,7)===f.from.slice(0,7))return f.n;
+  if(l&&d>l.to&&d.slice(0,7)===l.to.slice(0,7))return l.n;
+  return 0;
+};
 const modOf=g=>g.mod||modFor(g.date);
 const LET=[[93,'A',4],[90,'A-',3.67],[87,'B+',3.33],[83,'B',3],[80,'B-',2.67],[77,'C+',2.33],[73,'C',2],[70,'C-',1.67],[67,'D+',1.33],[63,'D',1],[60,'D-',.67],[55,'E+',.5],[50,'E',.33],[45,'E-',.17],[0,'F',0]];
 const letter=p=>LET.find(l=>p>=l[0]);
@@ -198,7 +207,8 @@ const modsHtml=()=>`<h2>Модули семестра</h2>`+S.mods.map((m,i)=>`<
 function subjView(){
   return `<div class="box row"><input id="ns" class="grow" placeholder="Новый предмет"><button class="b" data-a="addsubj">Добавить</button></div>`+
   S.subjects.map(s=>`<div class="box row"><span class="grow">${esc(s.name)}</span><button class="g" data-a="rs" data-i="${s.id}">Удалить</button></div>`).join('')+
-  modsHtml()+`<h2>Резервная копия</h2><div class="mut">Данные лежат в этом браузере. Скачивай копию почаще — при очистке данных сайта они исчезнут. Формат: версия ${S.v||DATA_VERSION}.</div><div class="row" style="margin-top:8px"><button class="g" data-a="exp">Скачать данные</button><button class="g" data-a="imp">Загрузить данные</button></div><input id="file" type="file" accept=".json" hidden>`;
+  modsHtml()+`<div class="row" style="margin-top:8px"><button class="g" data-a="recalcmods">Пересчитать модули по датам</button><span class="mut">Вернёт оценки в их модуль, если он был указан неверно.</span></div>`+
+  `<h2>Резервная копия</h2><div class="mut">Данные лежат в этом браузере. Скачивай копию почаще — при очистке данных сайта они исчезнут. Формат: версия ${S.v||DATA_VERSION}.</div><div class="row" style="margin-top:8px"><button class="g" data-a="exp">Скачать данные</button><button class="g" data-a="imp">Загрузить данные</button></div><input id="file" type="file" accept=".json" hidden>`;
 }
 function render(){
   S.mods=S.mods||JSON.parse(JSON.stringify(DEFMODS));
@@ -257,15 +267,15 @@ async function importEdu(){
         ex.v=v;
         if(g.max!=null)ex.max=g.max;
         if(g.date)ex.date=g.date;
-        ex.mod=ex.mod||g.mod||0;
+        ex.mod=modFor(g.date)||ex.mod||g.mod||0;
         if(!ex.note&&g.note)ex.note=g.note;
         const now=ex.v+'/'+ex.max+' '+ex.date;
         if(was!==now)upd++;
         seen.add(key);continue
       }
       const same=S.grades.find(x=>!x.eid&&x.sid===s.id&&x.date===g.date&&x.v===v);
-      if(same){same.eid=key;same.max=same.max||g.max||null;same.mod=same.mod||g.mod||0;if(!same.note)same.note=g.note;seen.add(key);continue}
-      S.grades.push({id:uid(),sid:s.id,v,max:g.max||null,mod:g.mod||0,date:g.date,note:g.note,eid:key});add++;
+      if(same){same.eid=key;same.max=same.max||g.max||null;same.mod=modFor(g.date)||same.mod||g.mod||0;if(!same.note)same.note=g.note;seen.add(key);continue}
+      S.grades.push({id:uid(),sid:s.id,v,max:g.max||null,mod:modFor(g.date)||g.mod||0,date:g.date,note:g.note,eid:key});add++;
       seen.add(key);
     }
     save();render();
@@ -298,6 +308,7 @@ document.addEventListener('click',ev=>{
   else if(a==='del'){if(confirm('Удалить запись?')){S[tab]=S[tab].filter(x=>x.id!==i);save()}}
   else if(a==='done'){const x=S.abs.find(x=>x.id===i);x.done=!x.done;save()}
   else if(a==='rev'){S.topics.find(x=>x.id===i).rev=new Date().toISOString().slice(0,10);save()}
+  else if(a==='recalcmods'){let n=0;S.grades.forEach(g=>{const m=modFor(g.date);if(m&&g.mod!==m){g.mod=m;n++}});save();alert('Оценок переназначено: '+n);return}
   else if(a==='ai'){ask(b.dataset.k,i);return}
   else if(a==='edu'){importEdu();return}
   else if(a==='konrun'){konRun();return}
