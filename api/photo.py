@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,6 +15,41 @@ PROMPT = """Ты помощник школьника. На фото тетрад
 Верни ТОЛЬКО JSON без пояснений и без ```:
 {"title":"тема","sections":[{"h":"заголовок блока","points":["короткий пункт","..."],"img":"запрос на английском для поиска схемы или иллюстрации на Wikimedia Commons или null"}],"terms":[{"w":"термин","d":"определение"}],"check":["вопрос для самопроверки","..."]}
 Правила: 3-6 блоков, в каждом 2-6 коротких пунктов; img только там, где схема реально помогает (не больше 3 на весь конспект), запрос из 2-4 слов; 3-8 терминов; 3-5 вопросов."""
+MAX_BODY = 16 * 1024 * 1024
+MAX_IMAGES = 4
+MAX_IMAGE_CHARS = 3_000_000  # примерно 2.2 МБ на фото после base64
+IMAGE_RE = re.compile(r"^data:image/(jpeg|jpg|png|webp|gif);base64,", re.I)
+MAX_REQUESTS_PER_MIN = 5
+_RATE = {}
+
+
+def gate(headers):
+    need = os.environ.get("APP_PASSWORD")
+    if not need:
+        return 500, {"error": "На сервере не задан APP_PASSWORD"}
+    if headers.get("x-pass") != need:
+        return 401, {"error": "Неверный пароль приложения"}
+    return None
+
+
+def ip_of(headers, handler=None):
+    fwd = headers.get("x-forwarded-for") or ""
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return (getattr(handler, "client_address", None) or ["local"])[0]
+
+
+def rate_limited(ip):
+    if not ip:
+        return False
+    now = time.time()
+    hits = [t for t in _RATE.get(ip, []) if now - t < 60]
+    if len(hits) >= MAX_REQUESTS_PER_MIN:
+        _RATE[ip] = hits
+        return True
+    hits.append(now)
+    _RATE[ip] = hits
+    return False
 
 
 def http_json(url, data=None, headers=None, timeout=40):
@@ -41,18 +77,29 @@ def find_image(q):
     return None
 
 
-def run(headers, body):
-    need = os.environ.get("APP_PASSWORD")
-    if need and headers.get("x-pass") != need:
-        return 401, {"error": "Неверный пароль приложения"}
+def run(headers, body, ip=None):
+    err = gate(headers)
+    if err:
+        return err
+    if rate_limited(ip):
+        return 429, {"error": "Слишком много запросов. Подожди минуту."}
     key = os.environ.get("GROQ_API_KEY")
     if not key:
         return 500, {"error": "Не задан GROQ_API_KEY"}
-    imgs = [i for i in (body.get("images") or []) if isinstance(i, str) and i.startswith("data:image/")][:4]
-    if not imgs:
+    imgs = body.get("images") or []
+    if not isinstance(imgs, list) or not imgs:
         return 400, {"error": "Нет фото"}
+    if len(imgs) > MAX_IMAGES:
+        return 400, {"error": "Можно загрузить не больше %d фото" % MAX_IMAGES}
+    clean = []
+    for img in imgs:
+        if not isinstance(img, str) or not IMAGE_RE.match(img):
+            return 400, {"error": "Нужен файл JPEG, PNG, WebP или GIF"}
+        if len(img) > MAX_IMAGE_CHARS:
+            return 400, {"error": "Одно фото слишком большое (до 2 МБ)"}
+        clean.append(img)
     content = [{"type": "text", "text": PROMPT + "\nПредмет: " + str(body.get("subject", ""))[:80]}]
-    content += [{"type": "image_url", "image_url": {"url": i}} for i in imgs]
+    content += [{"type": "image_url", "image_url": {"url": i}} for i in clean]
     payload = json.dumps({"model": os.environ.get("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"),
                           "temperature": 0.3, "max_tokens": 2200,
                           "messages": [{"role": "user", "content": content}]}).encode("utf-8")
@@ -73,22 +120,33 @@ def run(headers, body):
         note = json.loads(txt[a:b + 1])
     except Exception:
         return 502, {"error": "Модель вернула не тот формат, попробуй ещё раз или другое фото"}
-    for sec in note.get("sections", [])[:3 + 3]:
+    for sec in note.get("sections", [])[:3]:
         q = sec.get("img")
         sec["image"] = find_image(q) if q and isinstance(q, str) else None
     return 200, {"note": note}
 
 
 class handler(BaseHTTPRequestHandler):
-    def do_POST(self):
-        try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-        except Exception:
-            body = {}
-        code, obj = run(self.headers, body)
+    def _send(self, code, obj):
         out = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
+
+    def do_POST(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n < 0 or n > MAX_BODY:
+            return self._send(413, {"error": "Слишком большой запрос"})
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                body = {}
+        except Exception:
+            body = {}
+        code, obj = run(self.headers, body, ip_of(self.headers, self))
+        self._send(code, obj)

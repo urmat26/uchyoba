@@ -1,0 +1,26 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Syntax check
+        run: python -m compileall server.py api tests -q
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+      - name: No secrets in git
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)|_last_grades\.json'; then
+            echo "Секрет попал в репозиторий!" >&2
+            exit 1
+          fi

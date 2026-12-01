@@ -19,13 +19,14 @@ import sys  # noqa: E402
 
 
 def load(name):
-    for p in (ROOT / "api" / (name + ".py"), ROOT / (name + ".py")):
-        if p.exists():
-            spec = importlib.util.spec_from_file_location(name, p)
-            m = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(m)
-            return m
-    sys.exit("Не найден файл %s.py: положи его в папку api рядом с server.py" % name)
+    # Единственный источник обработчиков — папка api/. Корневых копий больше нет.
+    p = ROOT / "api" / (name + ".py")
+    if p.exists():
+        spec = importlib.util.spec_from_file_location(name, p)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    sys.exit("Не найден файл api/%s.py" % name)
 
 
 # Файл загружается заново на каждый запрос, чтобы правки кода применялись

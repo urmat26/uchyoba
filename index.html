@@ -45,10 +45,13 @@ h3{font-size:16px}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,9);
+const DATA_VERSION=1;
+// Миграции будущих версий: структуру данных пока не меняем, только помечаем версию.
+const migrate=d=>{if(!d||typeof d!=='object')return null;d.v=d.v||DATA_VERSION;return d};
 let S=null;
-try{S=JSON.parse(localStorage.getItem('uchyoba')||'null')}catch(e){}
-S=S||{subjects:['Математика','Русский язык','Кыргыз тили','Английский язык','История','Физика','Биология','География','Информатика'].map(n=>({id:uid(),name:n})),grades:[],abs:[],topics:[]};
-const save=()=>{try{localStorage.setItem('uchyoba',JSON.stringify(S))}catch(e){}};
+try{S=migrate(JSON.parse(localStorage.getItem('uchyoba')||'null'))}catch(e){}
+S=S||migrate({subjects:['Математика','Русский язык','Кыргыз тили','Английский язык','История','Физика','Биология','География','Информатика'].map(n=>({id:uid(),name:n})),grades:[],abs:[],topics:[]});
+const save=()=>{S.v=DATA_VERSION;try{localStorage.setItem('uchyoba',JSON.stringify(S))}catch(e){}};
 const DEFMODS=[{n:1,from:'2026-09-21',to:'2026-10-04',max:15},{n:2,from:'2026-10-05',to:'2026-11-01',max:25},{n:3,from:'2026-11-02',to:'2026-11-29',max:25},{n:4,from:'2026-11-30',to:'2026-12-27',max:35}];
 S.mods=S.mods||JSON.parse(JSON.stringify(DEFMODS));
 let tab='grades',edit=null,ai={};
@@ -186,13 +189,18 @@ const modsHtml=()=>`<h2>Модули семестра</h2>`+S.mods.map((m,i)=>`<
 function subjView(){
   return `<div class="box row"><input id="ns" class="grow" placeholder="Новый предмет"><button class="b" data-a="addsubj">Добавить</button></div>`+
   S.subjects.map(s=>`<div class="box row"><span class="grow">${esc(s.name)}</span><button class="g" data-a="rs" data-i="${s.id}">Удалить</button></div>`).join('')+
-  modsHtml()+`<h2>Резервная копия</h2><div class="row"><button class="g" data-a="exp">Скачать данные</button><button class="g" data-a="imp">Загрузить данные</button></div><input id="file" type="file" accept=".json" hidden>`;
+  modsHtml()+`<h2>Резервная копия</h2><div class="mut">Данные лежат в этом браузере. Скачивай копию почаще — при очистке данных сайта они исчезнут. Формат: версия ${S.v||DATA_VERSION}.</div><div class="row" style="margin-top:8px"><button class="g" data-a="exp">Скачать данные</button><button class="g" data-a="imp">Загрузить данные</button></div><input id="file" type="file" accept=".json" hidden>`;
 }
 function render(){
   S.mods=S.mods||JSON.parse(JSON.stringify(DEFMODS));
   $('#nav').innerHTML=Object.entries(tabs).map(([k,v])=>`<button class="${k===tab?'on':''}" data-a="tab" data-i="${k}">${v}</button>`).join('');
   $('#app').innerHTML=view();
-  const f=$('#file');if(f)f.onchange=()=>{const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(d.subjects&&d.grades){S=d;save();render()}}catch(e){alert('Файл не подходит')}};r.readAsText(f.files[0])};
+  const f=$('#file');if(f)f.onchange=()=>{const r=new FileReader();r.onload=()=>{try{
+    const d=migrate(JSON.parse(r.result));
+    if(!d||!Array.isArray(d.subjects)||!Array.isArray(d.grades)){alert('Файл не подходит');return}
+    if(!confirm('Заменить все текущие данные из файла? Оценки, пропуски и темы исчезнут.'))return;
+    S=d;save();render();
+  }catch(e){alert('Файл не подходит')}};r.readAsText(f.files[0])};
 }
 async function ask(k,id){
   const t=S.topics.find(x=>x.id===id);ai[id]='Думаю…';render();
